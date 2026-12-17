@@ -39,9 +39,9 @@ from lc_ddpm.data_v3 import MIN_POINTS, window  # noqa: E402
 Q = [5, 25, 50, 75, 95]
 
 
-def load_real(shards, shard, split, n, n_max, seed):
+def load_real(shards, shard, split, n, n_max, seed, label_files=()):
     """Up to n windowed real stars of ``split``: dicts with t, m, e, period, amplitude, mag, survey, cls."""
-    meta, labels = bb.load_meta(shards)
+    meta, labels = bb.load_meta(shards, label_files)
     meta, labels = meta[shard], labels[shard]
     idx = [i for i in labels if meta[i]["split"] == split]
     out = []
@@ -137,6 +137,8 @@ def main(argv=None):
     p.add_argument("--v2-model", help="v2 run directory for the comparison")
     p.add_argument("--shards", required=True)
     p.add_argument("--shard", required=True)
+    p.add_argument("--labels", action="append", default=[], metavar="SHARD=PATH",
+                   help="replace a shard's labels with this file (as build_bank.py --labels)")
     p.add_argument("--split", default="val", help="shard split of the real stars (never in the bank)")
     p.add_argument("--n", type=int, default=1000)
     p.add_argument("--modes", default="v3_full,v3_measure", help="also: v3_real_cadence (v2_full is added with --v2-model)")
@@ -160,7 +162,7 @@ def main(argv=None):
     gens = {m: g3 for m in a.modes.split(",")}
     if a.v2_model:
         gens["v2_full"] = Generator.from_pretrained(a.v2_model, device=a.device)
-    stars = load_real(a.shards, a.shard, a.split, a.n, g3.n_max, a.seed)
+    stars = load_real(a.shards, a.shard, a.split, a.n, g3.n_max, a.seed, a.labels)
     res = {"shard": a.shard, "split": a.split, "model": str(a.model), "v2_model": a.v2_model, "surveys": {}}
     for survey in sorted({s["survey"] for s in stars}):
         ss = [s for s in stars if s["survey"] == survey]

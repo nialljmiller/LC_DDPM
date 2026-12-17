@@ -146,8 +146,9 @@ def family(raw):
     return TOKEN_FAMILY.get(tok, "MISC")
 
 
-def tier(shard):
-    return 1 if shard == "vvv_real" else 0
+def tier(shard, replaced=()):
+    """1 = periodogram self-labels (vvv_real), down-weighted in training; 0 once --labels replaces them."""
+    return 1 if shard == "vvv_real" and shard not in replaced else 0
 
 
 def seed_of(shard, index, salt=0):
@@ -459,13 +460,19 @@ def work(job):
 
 # ----------------------------------------------------------------------------- main build
 
-def load_meta(shard_dir):
+def load_meta(shard_dir, label_files=()):
+    """Shard metadata and labels {shard: {index: freq}}. label_files: "SHARD=PATH" entries; each PATH
+    (same {index, freq} format) replaces that shard's {shard}_labels.json entirely, e.g. a corrected label set."""
     shard_dir = Path(shard_dir)
     shards = sorted(p.name[:-len("_meta.json")] for p in shard_dir.glob("*_meta.json"))
+    override = dict(x.split("=", 1) for x in label_files)
+    unknown = set(override) - set(shards)
+    if unknown:
+        raise SystemExit(f"--labels names unknown shards: {sorted(unknown)}")
     meta, labels = {}, {}
     for s in shards:
         meta[s] = json.load(open(shard_dir / f"{s}_meta.json"))
-        lp = shard_dir / f"{s}_labels.json"
+        lp = Path(override.get(s, shard_dir / f"{s}_labels.json"))
         labels[s] = {int(r["index"]): float(r["freq"]) for r in json.load(open(lp))} if lp.exists() else {}
     return meta, labels
 
@@ -484,7 +491,7 @@ def build(a):
     t0 = time.time()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    meta, labels = load_meta(a.shards)
+    meta, labels = load_meta(a.shards, a.labels)
     ASASSN_CLASSES.update({str(k): str(v) for k, v in json.load(open(a.asassn_classes)).items()})
     bad = split_groups(meta)
     excluded = {fam: sorted(b for b, x in ids.items() if x) for fam, ids in bad.items()}
@@ -557,7 +564,7 @@ def build(a):
         "mag": np.array([np.nan if tok(r) in NO_ABS_MAG else r["mag"] for r in P], np.float32),
         "survey": np.array([SURVEYS.index(tok(r)) for r in P], np.int16),
         "cls": np.array([classes.index(family(raw_class(r["shard"], meta[r["shard"]][r["index"]]))) for r in P], np.int16),
-        "tier": np.array([tier(r["shard"]) for r in P], np.int8),
+        "tier": np.array([tier(r["shard"], {x.split("=", 1)[0] for x in a.labels}) for r in P], np.int8),
         "snr": np.array([r["snr"] for r in P], np.float32),
         "chi2r": np.array([r["chi2r"] for r in P], np.float32),
         "order": np.array([r["order"] for r in P], np.int16),
@@ -936,6 +943,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shards", default="/net/scratch/nillmill/nnp/shards")
     ap.add_argument("--out")
+    ap.add_argument("--labels", action="append", default=[], metavar="SHARD=PATH",
+                    help="replace a shard's labels with this file (repeatable), e.g. a Gaia-corrected set")
     ap.add_argument("--workers", type=int, default=48)
     ap.add_argument("--seed", type=int, default=20261117)
     ap.add_argument("--sample", type=int, default=0, help="labelled stars per shard (test runs)")
